@@ -55,14 +55,18 @@ h1{font-size:clamp(34px,9vw,48px);line-height:1.05;font-weight:800;position:rela
 #msg{background:var(--soft);padding:12px 14px;border-radius:12px;color:var(--bad);font-weight:600}
 #tr,#te{display:grid;gap:18px}#out{font-size:clamp(26px,6.5vw,36px);line-height:1.2;font-weight:800;min-height:2.4em;overflow-wrap:anywhere}
 #out.idle{color:var(--mute);font-weight:600;font-size:20px;line-height:1.4}
-#words{min-height:46px}#words button{background:var(--sun);color:#052b29}#words .low{background:none;box-shadow:inset 0 0 0 2px var(--sun);color:var(--ink)}
+#words{min-height:46px;margin-bottom:8px}#words button{background:var(--sun);color:#052b29}#words .low{background:none;border:2px dashed var(--teal);color:var(--ink)}#words .live{opacity:.65}#words .on{outline:3px solid var(--teal);outline-offset:2px}
+#fix{background:var(--soft);border-radius:14px;padding:14px;margin-top:10px;display:grid;gap:10px}#fix button{background:var(--bg)}#fix .main{background:var(--teal)}#fixw{flex:1 1 140px;border:2px solid var(--teal);background:var(--bg);color:var(--ink);padding:8px 12px}
 #log{list-style:none;margin:0;padding:0}#log li{padding:10px 0;border-top:1px solid var(--soft)}.hint{color:var(--mute);font-size:15px}
 </style>
  <section id="tr">
   <p id="out" class="idle" aria-live="polite"></p>
-  <div><div class="row" id="words" aria-label="Äratuntud viiped"></div><p class="hint" id="whint" hidden>Vale viibe? Puuduta seda ja see eemaldatakse.</p></div>
+  <div><div class="row" id="words" aria-label="Äratuntud viiped"></div><p class="hint" id="whint" hidden>Puuduta viibet, et seda kinnitada või parandada. Katkendlik äär: äpp ei ole kindel.</p>
+   <div id="fix" hidden><p id="fixq"></p><div class="row" id="fixalt"></div>
+    <div class="row"><input type="text" id="fixw" placeholder="Muu sõna" aria-label="Õige sõna" autocomplete="off" list="wl" maxlength="60"><button id="fixok">Paranda</button><button id="fixdel">Eemalda</button></div></div></div>
   <div class="row"><button class="main" id="go" disabled>Tee lause</button><button id="clear" disabled>Tühjenda</button><button id="copy" disabled>Kopeeri</button></div>
   <label class="row"><input type="checkbox" id="auto" checked style="width:22px;min-height:22px;accent-color:var(--teal)"><span style="flex:1">Tee lause ise, kui käed alla lastakse</span></label>
+  <label class="row"><input type="checkbox" id="lefty" style="width:22px;min-height:22px;accent-color:var(--teal)"><span style="flex:1">Viipleja on vasakukäeline</span></label>
   <ul id="log"></ul>
  </section>
 <style>
@@ -70,7 +74,7 @@ h1{font-size:clamp(34px,9vw,48px);line-height:1.05;font-weight:800;position:rela
 #te input[type=text],#te input[type=search]{min-height:46px;width:100%;border:2px solid var(--teal);background:var(--bg);color:var(--ink);padding:8px 12px}
 #sug button{min-height:44px;padding:8px 12px}#list{list-style:none;margin:0;padding:0}
 #list li{display:flex;align-items:center;gap:10px;border-top:1px solid var(--soft);padding:6px 0}#list b{display:block}#list div{flex:1;overflow-wrap:anywhere}
-#list .warn{color:var(--bad)}
+#list .warn{color:var(--bad)}progress{width:100%;height:14px;accent-color:var(--teal)}#checked:empty,#more:empty{display:none}details p{overflow-wrap:anywhere}
 </style>
  <section id="te" hidden>
   <div><h2>Õpeta kaamera ees</h2>
@@ -79,20 +83,24 @@ h1{font-size:clamp(34px,9vw,48px);line-height:1.05;font-weight:800;position:rela
    <button class="main" id="rec">Salvesta 3 kordust</button>
    <p class="hint">Tee viibe, lase käed alla, korda. Kolm eri inimese kordust annavad parema tulemuse kui kolm sama inimese oma.</p></div>
   <div><h2>Õpeta sõnastiku videotest</h2>
-   <p>Videod leiad <a href="https://arhiiv.eki.ee/dict/viipekeel/" target="_blank" rel="noopener">EKI viipekeele sõnastikust</a>. Salvesta video seadmesse, pane failinimeks viipe tähendus (aitäh.webm) ja vali siin. Korraga võib valida mitu faili.</p>
-   <label class="file main">Vali videofailid<input type="file" id="files" accept="video/*,.webm,.mp4" multiple></label>
-   <p class="hint" id="fstate" role="status"></p></div>
+   <p>Vali korraga nii palju videoid, kui tahad. Failinimi on viipe tähendus (aitäh.webm). Kui nimed on numbrid, lisa samasse valikusse tabel (.csv), kus igal real on failinimi ja sõna.</p>
+   <p>Videoid ei saadeta kuhugi, äpp salvestab neist ainult käte liikumise. Katkestamisel vali hiljem samad failid uuesti: valmis videod jäetakse vahele. Videoid leiad <a href="https://arhiiv.eki.ee/dict/viipekeel/" target="_blank" rel="noopener">EKI viipekeele sõnastikust</a>.</p>
+   <label class="file main" id="filesl">Vali videofailid<input type="file" id="files" accept="video/*,.webm,.mp4,.mov,.csv,.txt,.tsv" multiple></label>
+   <progress id="fbar" max="1" value="0" hidden aria-label="Edenemine"></progress><button id="fstop" hidden>Peata</button>
+   <p class="hint" id="fstate" role="status"></p><details id="fbad" hidden><summary></summary><p class="hint"></p></details></div>
   <div><h2 id="vh">Õpetatud viiped</h2>
    <input type="search" id="find" placeholder="Otsi õpetatud viibet" aria-label="Otsi õpetatud viibet" hidden>
-   <ul id="list"></ul><p class="hint" id="store"></p>
+   <ul id="list"></ul><p class="hint" id="more"></p>
+   <button id="check">Kontrolli viipevara täpsust</button><p id="checked" role="status"></p><p class="hint" id="store"></p>
    <div class="row"><button id="save">Salvesta viiped faili</button><label class="file">Ava viipefail<input type="file" id="open" accept=".json,application/json"></label></div></div>
   <div><h2>Lausete tegemine</h2>
-   <p>Ilma serverita näitab äpp viipeid sõnadena järjest. Terviklausete jaoks sisesta oma serveri aadress ja kood (juhend on failis LOE-MIND.txt).</p>
+   <p>Ilma serverita näitab äpp viipeid sõnadena järjest. Terviklausete jaoks sisesta oma serveri aadress ja kood (<a href="https://github.com/matu00714/viipetolk#terviklaused" target="_blank" rel="noopener">juhend</a>).</p>
    <input type="text" id="srv" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://..." aria-label="Serveri aadress">
    <input type="text" id="code" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Kood" aria-label="Serveri kood">
    <button id="srvok">Salvesta ja proovi</button><p class="hint" id="srvs" role="status"></p></div>
  </section>
 </main></div>
+<datalist id="wl"></datalist>
 <video id="cam" class="off" playsinline muted></video>
 <script src="core.js"></script>
 <script src="mp/holistic.js"></script>

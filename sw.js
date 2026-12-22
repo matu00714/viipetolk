@@ -1,5 +1,5 @@
-const C = 'viipetolk-1';
-const SHELL = ['./', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const C = 'viipetolk-2';
+const SHELL = ['./', 'core.js', 'app.js', 'tuvasti.js', 'viiped.json', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 const MODEL = ['holistic.js', 'holistic.binarypb', 'holistic_solution_packed_assets.data', 'holistic_solution_packed_assets_loader.js', 'holistic_solution_simd_wasm_bin.js', 'holistic_solution_simd_wasm_bin.wasm', 'pose_landmark_lite.tflite'].map(f => 'mp/' + f);
 addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll([...SHELL, ...MODEL])).then(() => skipWaiting())));
 addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('viipetolk-') && n !== C).map(n => caches.delete(n)))).then(() => clients.claim())));

@@ -3,13 +3,15 @@ const $ = i => document.getElementById(i);
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const START = ['tere','aitäh','palun','mina','sina','jah','ei','tahtma','minema','kodu','töö','sööma','aeg','homme','täna','mis','kus','aitama'];
 const video = $('cam'), view = $('view'), ctx = view.getContext('2d');
-let tab = 'tr', T = [], cal = {}, spot = null, found = [], log = [], running = false, busy = false, facing = 'environment', stream = null;
-let teach = null, seen = { body: 0, hands: 0 }, idle = 0, db = null, hol = null, last = null, gen = 0;
+let tab = 'tr', T = [], V = new Map(), found = [], live = [], log = [], running = false, busy = false, facing = 'environment', stream = null;
+let teach = null, seen = { body: 0, hands: 0 }, idle = 0, idb = null, hol = null, last = null, gen = 0;
 
 // --- joonis avaekraanil: 21 punktiga käsi, sama kuju, mida leht jälgib
 { const P = [[150,280],[105,250],[72,212],[48,176],[28,146],[112,160],[100,108],[94,74],[90,44],[148,150],[148,92],[148,54],[148,22],[182,160],[194,108],[201,74],[206,46],[212,182],[234,144],[248,118],[260,94]];
   $('hand').innerHTML = BONES.map(([a,b]) => `<path d="M${P[a]}L${P[b]}" stroke="#35cfc3" stroke-width="7" stroke-linecap="round"/>`).join('') + P.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="8" fill="#ffd21f"/>`).join(''); }
 
+const LEAD = $('lead').textContent, FULL = 'Salvestamine ei õnnestunud. Kontrolli, kas seadmes on vaba ruumi.';
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const say = t => { $('msg').hidden = !t; $('msg').textContent = t || ''; };
 const state = t => { if ($('state').textContent !== t) $('state').textContent = t; };
 
@@ -69,11 +71,11 @@ function stop() {
   running = false; gen++; teach = null; $('count').textContent = '';
   stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null;
   $('intro').hidden = false; view.hidden = true; $('hud').hidden = true;
-  $('lead').textContent = 'Näita kaameraga viiplejat nii, et pea, õlad ja käed on pildis. Tuttavatest viibetest saab eestikeelne lause.';
+  $('lead').textContent = LEAD;
   buttons();
 }
-let feed = () => {};
-function fresh() { feed = Core.resampler(onFrame); idle = 0; spot = Core.spotter(T, cal, onWord); }
+let feed = () => {}, body = () => null;
+function fresh() { feed = Core.resampler(onFrame); body = Core.tracker(); idle = 0; live = []; W.postMessage({ t: 'reset' }); }
 
 async function loop(g) {
   let bad = 0;
@@ -85,7 +87,7 @@ async function loop(g) {
         if (!running || g !== gen) return;
         const w = video.videoWidth, h = video.videoHeight;
         draw(r, video, w, h);
-        const f = r && Core.features(r, w, h);
+        const f = body(r, w, h);
         seen.body = f ? 0 : seen.body + 1;
         feed(f, t);
         status(f);
@@ -98,32 +100,60 @@ function status(f) {
   if (seen.body > 8) return state('Too pea ja õlad pilti');
   if (teach) return state(teach.wait ? 'Valmistu' : `„${teach.word}“: ${teach.got} / 3`);
   if (!f) return;
-  if (tab === 'tr' && !T.length) return state('Õpeta enne mõni viibe');
+  if (tab === 'tr' && !V.size) return state('Õpeta enne mõni viibe');
   state(Core.up(f) ? 'Jälgin viipeid' : 'Ootan viipeid');
 }
 
 function onFrame(f) {
   if (teach) { if (!teach.wait) teach.seg.push(f); return; }
   if (tab !== 'tr') return;
-  spot.push(f);
+  W.postMessage({ t: 'frame', f: $('lefty').checked ? Core.flip(f) : f });
   idle = Core.up(f) ? 0 : idle + 1;
-  if (idle === 14 && $('auto').checked && found.length && !found.done) sentence();
+  if (idle === 14 && $('auto').checked && found.length && !found.done && $('fix').hidden) sentence();
 }
 
 // --- tõlkimine
-function onWord(w) { if (found.done) found = []; found.push(w); words(); }
+const W = new Worker('tuvasti.js');
+let onVideo = null, onCheck = null;
+W.onmessage = ({ data: m }) => {
+  if (m.t === 'words') {
+    if (found.done && m.words.length) { found = []; hideFix(); }
+    if (m.done) { live = []; found.push(...m.words); } else live = m.words;
+    words();
+  } else if (m.t === 'videodone') onVideo?.();
+  else if (m.t === 'checking' || m.t === 'checked') onCheck?.(m);
+};
+W.onerror = () => say('Tuvastaja ei käivitunud. Laadi leht uuesti.');
+let sel = -1;
 function words() {
-  $('words').replaceChildren(...found.map((w, i) => {
-    const b = document.createElement('button');
-    b.textContent = w.word; b.className = w.sure < .5 ? 'low' : '';
-    b.title = w.sure < .5 ? 'Ebakindel. Puuduta, et eemaldada.' : 'Puuduta, et eemaldada';
-    b.onclick = () => { found.splice(i, 1); found.done = false; words(); };
+  $('words').replaceChildren(...[...found, ...live].map((w, i) => {
+    const b = document.createElement('button'), isLive = i >= found.length;
+    b.textContent = w.word; b.className = (w.sure < .45 ? 'low' : '') + (isLive ? ' live' : '') + (i === sel ? ' on' : '');
+    b.disabled = isLive; b.onclick = () => openFix(i);
     return b;
   }));
   $('whint').hidden = !found.length; buttons(); keep();
 }
+// Parandus: õige sõna läheb lausesse ja sama liigutus salvestub selle sõna uueks näiteks.
+function hideFix() { sel = -1; $('fix').hidden = true; }
+function openFix(i) {
+  if (sel === i) { hideFix(); return words(); }
+  sel = i; const w = found[i]; $('fix').hidden = false; $('fixw').value = '';
+  $('fixq').textContent = w.frames ? 'Mis viibe see oli? Vastusest äpp õpib.' : 'Mis viibe see oli?';
+  $('fixalt').replaceChildren(...[w.word, ...w.alt].map((a, k) => { const b = document.createElement('button'); b.textContent = k ? a : `${a} on õige`; if (!k) b.className = 'main'; b.onclick = () => fix(a); return b; }));
+  words();
+}
+async function fix(word) {
+  word = norm(word); const w = found[sel]; if (!word || !w) return;
+  const data = w.frames; w.word = word; w.sure = 1; w.alt = []; w.frames = null; found.done = false;
+  hideFix(); words();
+  if (data) try { await put([{ id: uid(), word, data, at: Date.now() }]); vocab(); } catch { say(FULL); }
+}
+$('fixok').onclick = () => fix($('fixw').value);
+$('fixw').onkeydown = e => { if (e.key === 'Enter') fix(e.target.value); };
+$('fixdel').onclick = () => { found.splice(sel, 1); found.done = false; hideFix(); words(); };
 function out(t, idleText) { $('out').textContent = t; $('out').className = idleText ? 'idle' : ''; }
-function blank() { out(T.length ? 'Lause ilmub siia.' : 'Tõlk ei tea veel ühtegi viibet. Ava „Õpeta“ ja lisa esimesed: kaamera ees või sõnastiku videotest.', true); }
+function blank() { out(V.size ? 'Lause ilmub siia.' : 'Tõlk ei tea veel ühtegi viibet. Ava „Õpeta“ ja lisa esimesed: kaamera ees või sõnastiku videotest.', true); }
 function buttons() { $('go').disabled = !found.length || !!ctl; $('clear').disabled = !found.length && !log.length; $('copy').disabled = !log.length; }
 let ctl = null;
 // --- lausete server (worker.js)
@@ -137,7 +167,7 @@ async function ask(list, signal) {
 }
 async function sentence() {
   if (!found.length || ctl) return;
-  const cur = found; cur.done = true;
+  hideFix(); const cur = found; cur.done = true; words();
   const plain = cur.map(w => w.word).join(' ');
   const done = t => { out(t); log.unshift(t); log = log.slice(0, 30); history(); };
   if (!cfg.url) { done(plain); keep(); return; }
@@ -166,7 +196,7 @@ async function scan(file, sink, show) {
     if (!isFinite(v.duration)) { await on('seeked', () => { v.currentTime = 1e7; }); }
     const D = isFinite(v.duration) ? v.duration : v.currentTime, w = v.videoWidth, h = v.videoHeight;
     if (!w) throw Error('video');
-    hol.reset();
+    hol.reset(); const see = Core.tracker();
     const c = document.createElement('canvas'), k = Math.min(1, 720 / Math.max(w, h)); c.width = w * k; c.height = h * k;
     const x = c.getContext('2d');
     for (let t = 0; t < Math.min(D, 120); t += 1 / Core.FPS) {
@@ -174,7 +204,7 @@ async function scan(file, sink, show) {
       x.drawImage(v, 0, 0, c.width, c.height);
       const r = await look(c);
       if (show) { draw(r, c, c.width, c.height); state(`Loen videot: ${Math.round(t / D * 100)}%`); }
-      sink((r && Core.features(r, c.width, c.height)) || [null, null]);
+      sink(see(r, c.width, c.height) || [null, null]);
     }
   } finally { v.removeAttribute('src'); v.load(); v.remove(); URL.revokeObjectURL(url); }
 }
@@ -182,40 +212,76 @@ $('clip').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f || busy) return;
   setTab('tr');
-  if (!T.length) return say('Tõlk ei tea veel ühtegi viibet. Õpeta enne mõni viibe.');
-  busy = true; say(''); found = []; words();
+  if (!V.size) return say('Tõlk ei tea veel ühtegi viibet. Õpeta enne mõni viibe.');
+  busy = true; say(''); found = []; hideFix(); words();
   try {
     await model(); $('intro').hidden = true; view.hidden = false; view.classList.remove('mirror'); $('hud').hidden = false; $('hud').lastElementChild.hidden = true;
-    const s = Core.spotter(T, cal, onWord);
-    await scan(f, s.push, true);
-    for (let i = 0; i < 3; i++) s.push([null, null]);
+    const F = [];
+    await scan(f, x => F.push($('lefty').checked ? Core.flip(x) : x), true);
+    state('Tuvastan viipeid');
+    await new Promise(ok => { onVideo = ok; W.postMessage({ t: 'video', frames: F }); });
     if (found.length) await sentence(); else out('Selles videos ei olnud ühtegi õpetatud viibet.', true);
   } catch (x) { say(x.message === 'video' ? 'Seda videot ei saa siin avada. Proovi MP4-faili.' : 'Käte jälgimise mudel ei käivitunud. Laadi leht uuesti ja proovi veel.'); }
   finally { busy = false; $('hud').lastElementChild.hidden = false; stop(); }
 };
-$('files').onchange = async e => {
-  const fs = [...e.target.files]; e.target.value = '';
-  if (!fs.length || busy) return;
-  if (running) stop();
-  busy = true; say(''); let ok = 0; const bad = [];
-  for (const [i, f] of fs.entries()) {
-    const word = norm(f.name.replace(/\.[^.]+$/, '').replace(/\s*\(\d+\)$|[_-]\d+$/g, '').replace(/_/g, ' '));
-    $('fstate').textContent = `Õpin „${word}“: ${i + 1} / ${fs.length}`;
-    try {
-      const segs = [], s = Core.segmenter(x => segs.push(x));
-      await scan(f, s.push, false); s.flush();
-      const best = segs.sort((a, b) => b.length - a.length)[0];
-      if (!best || !word || !clear(best)) throw Error('empty');
-      await add(word, best, true); ok++;
-    } catch (x) { bad.push(f.name); }
+// --- masinõpe videofailidest
+let halt = false;
+const stem = n => n.normalize('NFC').replace(/^.*[\\/]/, '').replace(/\.[^.]{2,4}$/, '');
+const wordOf = n => norm(stem(n).replace(/\s*\(\d+\)$|[_-]\d+$/g, '').replace(/_/g, ' '));
+async function table(files, names) {
+  const map = new Map();
+  for (const f of files) for (const line of (await f.text()).replace(/^\ufeff/, '').split(/\r?\n/)) {
+    const c = line.split(/[;\t]|,(?=\S)/).map(x => x.trim().replace(/^"|"$/g, '')); if (c.length < 2) continue;
+    const k = c.findIndex(x => names.has(stem(x).toLowerCase())); if (k < 0) continue;
+    const word = norm(c[k ? 0 : 1]); if (word) map.set(stem(c[k]).toLowerCase(), word);
   }
-  busy = false; $('lead').textContent = 'Näita kaameraga viiplejat nii, et pea, õlad ja käed on pildis. Tuttavatest viibetest saab eestikeelne lause.';
-  retrain();
-  $('fstate').textContent = `Õppisin ${ok} videot ${fs.length}-st.` + (bad.length ? ` Käsi ei leidnud või faili ei saanud avada: ${bad.join(', ')}.` : '');
+  return map;
+}
+const span = s => s < 90 ? 'umbes minut' : s < 5400 ? `umbes ${Math.round(s / 60)} min` : `umbes ${(s / 3600).toFixed(1).replace('.', ',')} tundi`;
+$('files').onchange = async e => {
+  const all = [...e.target.files]; e.target.value = '';
+  if (!all.length || busy) return;
+  if (running) stop();
+  const isTab = f => /\.(csv|txt|tsv)$/i.test(f.name), vids = all.filter(f => !isTab(f));
+  if (!vids.length) return say('Vali koos tabeliga ka videofailid.');
+  busy = true; halt = false; say('');
+  const have = new Set(T.map(t => t.src).filter(Boolean)), key = f => stem(f.name) + '|' + f.size;
+  const names = new Set(vids.map(f => stem(f.name).toLowerCase())), map = await table(all.filter(isTab), names);
+  const todo = vids.filter(f => !have.has(key(f))), skipped = vids.length - todo.length, bad = [];
+  const label = f => map.get(stem(f.name).toLowerCase()) || wordOf(f.name);
+  const nums = todo.filter(f => !map.has(stem(f.name).toLowerCase()) && /^\d*$/.test(label(f)));
+  $('filesl').hidden = true; $('fstop').hidden = $('fbar').hidden = false; $('fbad').hidden = true; $('fbar').value = 0;
+  let ok = 0, done = 0, lock = null, fatal = ''; const t0 = performance.now();
+  try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+  $('fstate').textContent = 'Laen käte jälgimise mudelit';
+  try { await model(); } catch { fatal = 'Käte jälgimise mudel ei käivitunud. Laadi leht uuesti ja proovi veel.'; }
+  for (const f of fatal ? [] : todo) {
+    if (halt) break;
+    const word = label(f), left = done > 2 ? `, jäänud ${span((performance.now() - t0) / 1000 / done * (todo.length - done))}` : '';
+    $('fstate').textContent = `${done + 1} / ${todo.length}: „${word}“${left}`;
+    try {
+      if (!word || nums.includes(f)) throw Error('name');
+      const segs = [], s = Core.segmenter(x => segs.push(x)); let seenBody = false;
+      await scan(f, x => { seenBody ||= Core.up(x); s.push(x); }, false); s.flush();
+      const best = segs.filter(Core.clear).sort((a, b) => b.length - a.length)[0];
+      if (!best) throw Error('hands');
+      await put([{ id: uid(), word, data: Core.encode(best), at: Date.now(), src: key(f) }]); ok++;
+    } catch (x) {
+      if (x?.name === 'QuotaExceededError') { fatal = FULL; break; }
+      bad.push(`${f.name} (${x.message === 'name' ? 'sõna puudub' : x.message === 'hands' ? 'käsi ei leidnud' : 'ei avane'})`);
+    }
+    done++; $('fbar').value = done / todo.length;
+    if (done % 20 === 0) vocab();
+  }
+  lock?.release?.().catch(() => {});
+  busy = false; $('lead').textContent = LEAD; $('filesl').hidden = false; $('fstop').hidden = $('fbar').hidden = true;
+  vocab(); if (fatal) say(fatal);
+  $('fstate').textContent = `Õppisin ${ok} videot ${vids.length}-st.` + (skipped ? ` ${skipped} olid juba varem õpitud.` : '') + (halt ? ' Peatatud. Jätkamiseks vali samad failid uuesti.' : '');
+  if (bad.length) { $('fbad').hidden = false; $('fbad').firstElementChild.textContent = `${bad.length} videost ei saanud viibet`; $('fbad').lastElementChild.textContent = bad.join(', '); }
 };
+$('fstop').onclick = () => { halt = true; $('fstate').textContent = 'Lõpetan pooleli oleva video'; };
 
 // --- õpetamine kaamera ees
-const clear = F => F.filter(f => f[0]?.s || f[1]?.s).length >= F.length * .4; // sõrmed peavad näha olema
 const norm = s => s.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 60);
 $('rec').onclick = async () => {
   if (teach) { teach = null; $('count').textContent = ''; $('rec').textContent = 'Salvesta 3 kordust'; return; }
@@ -225,10 +291,10 @@ $('rec').onclick = async () => {
   say('');
   const me = teach = { word, got: 0, wait: true, seg: Core.segmenter(async f => {
     if (teach !== me || me.got >= 3) return;
-    if (!clear(f)) { say('Sõrmed ei jäänud selgelt pildile. Lisa valgust või tule lähemale ja korda viibet.'); return; }
+    if (!Core.clear(f)) { say('Sõrmed ei jäänud selgelt pildile. Lisa valgust või tule lähemale ja korda viibet.'); return; }
     me.got++; const end = me.got === 3;
     if (end) { teach = null; $('rec').textContent = 'Salvesta 3 kordust'; $('word').value = ''; keep(); }
-    try { await add(word, f); } catch { say('Salvestamine ei õnnestunud. Sul ei pruugi olla õigust sellele lehele viipeid lisada.'); }
+    try { await put([{ id: uid(), word, data: Core.encode($('lefty').checked ? Core.flip(f) : f), at: Date.now() }]); vocab(); } catch { say(FULL); }
     if (end) state(`„${word}“ on õpitud`);
   }) };
   $('rec').textContent = 'Katkesta'; $('stage').scrollIntoView({ block: 'start' });
@@ -236,31 +302,81 @@ $('rec').onclick = async () => {
   $('count').textContent = ''; me.wait = false;
 };
 
-// --- viipevara
-const KEY = 'viipetolk-signs';
-async function add(word, frames, quiet) {
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8), data = Core.encode(frames);
-  if (db) await db.doc('signs/' + id).set({ word, data, at: Date.now() });
-  if (!T.some(t => t.id === id)) T.push({ id, word, frames: Core.decode(data) });
-  if (!db) local(); if (!quiet) retrain();
+// --- viipevara: IndexedDB, igal näitel oma kirje
+const open = () => new Promise((ok, no) => { const r = indexedDB.open('viipetolk', 1); r.onupgradeneeded = () => r.result.createObjectStore('signs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const tx = act => new Promise((ok, no) => { const t = idb.transaction('signs', 'readwrite'); act(t.objectStore('signs')); t.oncomplete = () => ok(); t.onabort = t.onerror = () => no(t.error); });
+function learn(list) { // mällu ja tuvastajale
+  for (const s of list) { T.push({ id: s.id, word: s.word, src: s.src, old: s.old, own: s.own !== false }); V.set(s.word, (V.get(s.word) || 0) + 1); }
+  W.postMessage({ t: 'add', signs: list.map(s => ({ id: s.id, word: s.word, data: s.data })) });
 }
-function local() { try { localStorage.setItem(KEY, JSON.stringify(T.map(t => ({ id: t.id, word: t.word, data: Core.encode(t.frames) })))); } catch { say('Seade ei luba viipeid salvestada, need kaovad lehe sulgemisel.'); } }
+async function put(list) { if (idb) await tx(st => list.forEach(s => st.put(s))); learn(list); }
+async function drop(word) {
+  const gone = T.filter(t => t.word === word);
+  try {
+    if (idb) await tx(st => gone.forEach(t => t.own && st.delete(t.id)));
+    if (gone.some(t => !t.own)) { hidden.add(word); try { localStorage.setItem(HIDE, JSON.stringify([...hidden])); } catch {} }
+    T = T.filter(t => t.word !== word); V.delete(word); W.postMessage({ t: 'remove', ids: gone.map(t => t.id) }); vocab();
+  } catch { say('Kustutamine ei õnnestunud. Laadi leht uuesti ja proovi veel.'); }
+}
+const HIDE = 'viipetolk-peidetud'; let hidden = new Set(); try { hidden = new Set(JSON.parse(localStorage.getItem(HIDE) || '[]')); } catch {}
+const parse = (j, own) => (j.signs || []).map(s => { try { const old = j.viipetolk !== 2; const F = old ? Core.decodeOld(s.data) : Core.decode(Core.unb64(s.data)); return F.length > 1 && norm(String(s.word)) ? { id: String(s.id), word: norm(String(s.word)), data: Core.encode(F), at: s.at || 0, src: s.src, ...(old || s.old ? { old: true } : {}), ...(own ? {} : { own: false }) } : null; } catch { return null; } }).filter(Boolean);
+async function boxes() {
+  try { idb = await open(); } catch { $('store').textContent = 'See brauser ei luba viipeid salvestada, need kaovad lehe sulgemisel.'; }
+  if (idb) {
+    // esimese versiooni viiped tõstetakse uude hoiukohta
+    try { const o = JSON.parse(localStorage.getItem('viipetolk-signs') || '[]'); if (o.length) { const l = parse({ signs: o }, true); await tx(st => l.forEach(s => st.put(s))); localStorage.setItem('viipetolk-signs', '[]'); } } catch {}
+    const l = await new Promise((ok, no) => { const r = idb.transaction('signs').objectStore('signs').getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }).catch(() => []);
+    learn(l);
+  }
+  try { const r = await fetch('viiped.json'); if (r.ok) { const own = new Set(T.map(t => t.id)); learn(parse(await r.json(), false).filter(s => !hidden.has(s.word) && !own.has(s.id))); } } catch {}
+  vocab(); if (!log.length && !found.length) blank(); room();
+}
+async function room() {
+  if (!idb) return; let s = '';
+  try { const e = await navigator.storage.estimate(); s = ` Vaba ruumi on ${e.quota - e.usage > 1e9 ? Math.round((e.quota - e.usage) / 1e9) + ' GB' : Math.round((e.quota - e.usage) / 1e6) + ' MB'}.`; } catch {}
+  $('store').textContent = 'Viiped on ainult selles seadmes. Salvesta need aeg-ajalt faili. Kaamerapilti ei salvestata, ainult käte liikumine.' + s;
+}
+let sure = '', vt = 0;
+function vocab() {
+  const all = [...V.keys()], q = norm($('find').value), hit = all.filter(w => !q || w.includes(q)).sort((a, b) => a.localeCompare(b, 'et')), old = new Set(T.filter(t => t.old).map(t => t.word));
+  $('vh').textContent = `Õpetatud viiped (${all.length})`; $('find').hidden = all.length < 8; $('check').hidden = all.length < 3;
+  $('list').replaceChildren(...hit.slice(0, 100).map(w => {
+    const n = V.get(w), li = document.createElement('li'), d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'), x = document.createElement('button'), m = document.createElement('button');
+    b.textContent = w; s.className = 'hint';
+    s.textContent = `${n} ${n === 1 ? 'näide' : 'näidet'}` + (old.has(w) ? ', vanast versioonist, õpeta uuesti' : n < 3 ? ', lisa veel' : '');
+    d.append(b, s);
+    x.textContent = sure === w ? 'Kinnita' : 'Kustuta'; x.setAttribute('aria-label', x.textContent + ' ' + w);
+    x.onclick = () => { if (sure === w) { sure = ''; drop(w); } else { sure = w; vocab(); } };
+    m.textContent = 'Lisa näiteid'; m.setAttribute('aria-label', 'Lisa näiteid: ' + w); m.onclick = () => { $('word').value = w; $('rec').click(); };
+    li.append(d, m, x); return li;
+  }));
+  $('more').textContent = hit.length > 100 ? `Näitan 100 viibet ${hit.length}-st. Ülejäänu leiad otsinguga.` : '';
+  $('wl').replaceChildren(...hit.slice(0, 3000).map(w => { const o = document.createElement('option'); o.value = w; return o; }));
+  $('sug').replaceChildren(...START.filter(w => !V.has(w)).slice(0, 6).map(w => { const b = document.createElement('button'); b.textContent = w; b.onclick = () => { $('word').value = w; keep(); }; return b; }));
+}
+$('check').onclick = () => {
+  $('check').disabled = true; $('checked').textContent = 'Kontrollin';
+  onCheck = m => {
+    if (m.t === 'checking') { $('checked').textContent = `Kontrollin: ${Math.round(m.done * 100)}%`; return; }
+    onCheck = null; $('check').disabled = false;
+    $('checked').textContent = (m.all ? `Mitme näitega viibetest tunneb äpp teiste näidete järgi õigesti ära ${m.ok} / ${m.all} (${Math.round(m.ok / m.all * 100)}%). ` : 'Täpsuse mõõtmiseks lisa viibetele vähemalt teine näide. ')
+      + (m.pairs.length ? 'Kõige kergemini lähevad segi: ' + m.pairs.slice(0, 12).map(p => p.join(' ja ')).join('; ') + '. Lisa neile näiteid.' : '');
+  };
+  W.postMessage({ t: 'check' });
+};
 $('save').onclick = async () => {
-  if (!T.length) return say('Faili pole veel midagi salvestada.');
-  const f = new File([JSON.stringify({ viipetolk: 1, signs: T.map(t => ({ id: t.id, word: t.word, data: Core.encode(t.frames) })) })], 'viiped.json', { type: 'application/json' });
-  if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  if (!T.some(t => t.own)) return say('Faili pole veel midagi salvestada.');
+  const l = await new Promise((ok, no) => { const r = idb.transaction('signs').objectStore('signs').getAll(); r.onsuccess = () => ok(r.result); r.onerror = no; }).catch(() => null);
+  if (!l) return say('Viipeid ei saanud lugeda. Laadi leht uuesti.');
+  const f = new File(['{"viipetolk":2,"signs":[\n' + l.map(s => JSON.stringify({ ...s, data: Core.b64(s.data) })).join(',\n') + '\n]}\n'], 'viiped.json', { type: 'application/json' });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 };
 $('open').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try {
-    const have = new Set(T.map(t => t.id)); let n = 0;
-    for (const s of JSON.parse(await f.text()).signs) {
-      const word = norm(String(s.word)), frames = Core.decode(s.data);
-      if (word && frames.length > 1 && !have.has(s.id)) { T.push({ id: String(s.id), word, frames }); n++; }
-    }
-    say(''); local(); retrain(); $('store').textContent = `Lisasin failist ${n} näidet.`;
-  } catch { say('See ei ole viipefail. Vali fail, mille salvestasid nupuga „Salvesta viiped faili“.'); }
+  let l; try { const j = JSON.parse(await f.text()), have = new Set(T.map(t => t.id)); if (!Array.isArray(j.signs)) throw 0; l = parse(j, true).filter(s => !have.has(s.id)); }
+  catch { return say('See ei ole viipefail. Vali fail, mille salvestasid nupuga „Salvesta viiped faili“.'); }
+  try { await put(l); say(''); vocab(); $('store').textContent = `Lisasin failist ${l.length} näidet.`; } catch { say(FULL); }
 };
 $('srv').value = cfg.url || ''; $('code').value = cfg.code || '';
 $('srvok').onclick = async () => {
@@ -273,60 +389,24 @@ $('srvok').onclick = async () => {
   try { s.textContent = 'Töötab. Proovilause: ' + await ask([{ word: 'mina', sure: 1, alt: [] }, { word: 'tahtma', sure: 1, alt: [] }, { word: 'kodu', sure: 1, alt: [] }, { word: 'minema', sure: 1, alt: [] }]); }
   catch (e) { s.textContent = e.message === '403' ? 'Kood on vale.' : 'Server ei vastanud. Kontrolli aadressi ja serveri API võtit.'; }
 };
-async function drop(word) {
-  const gone = T.filter(t => t.word === word);
-  try { if (db) for (const t of gone) await db.doc('signs/' + t.id).delete(); T = T.filter(t => t.word !== word); if (!db) local(); retrain(); }
-  catch { say('Kustutamine ei õnnestunud. Sul ei pruugi olla selleks õigust.'); }
-}
-let rt = 0;
-function retrain() { clearTimeout(rt); rt = setTimeout(() => { cal = Core.calibrate(T); spot = Core.spotter(T, cal, onWord); vocab(); if (!log.length && !found.length) blank(); }, 60); }
-let sure = '';
-function vocab() {
-  const W = Object.entries(cal).sort((a, b) => a[0].localeCompare(b[0], 'et')), q = norm($('find').value);
-  $('vh').textContent = `Õpetatud viiped (${W.length})`; $('find').hidden = W.length < 8;
-  $('list').replaceChildren(...W.filter(([w]) => !q || w.includes(q)).slice(0, 200).map(([w, c]) => {
-    const li = document.createElement('li'), d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span'), x = document.createElement('button');
-    b.textContent = w; s.className = 'hint' + (c.confused ? ' warn' : '');
-    s.textContent = `${c.n} ${c.n === 1 ? 'näide' : 'näidet'}` + (c.confused ? `, läheb kergesti segi: ${c.confused}` : c.n < 3 ? ', lisa veel' : '');
-    d.append(b, s);
-    x.textContent = sure === w ? 'Kinnita' : 'Kustuta'; x.setAttribute('aria-label', x.textContent + ' ' + w);
-    x.onclick = () => { if (sure === w) { sure = ''; drop(w); } else { sure = w; vocab(); } };
-    const m = document.createElement('button'); m.textContent = 'Lisa näiteid'; m.onclick = () => { $('word').value = w; $('rec').click(); };
-    li.append(d, m, x); return li;
-  }));
-  $('sug').replaceChildren(...START.filter(w => !cal[w]).slice(0, 6).map(w => { const b = document.createElement('button'); b.textContent = w; b.onclick = () => { $('word').value = w; keep(); }; return b; }));
-}
 
 // --- juhtnupud
 function setTab(t) { tab = t; for (const k of ['tr', 'te']) { $(k).hidden = k !== t; $('t-' + k).setAttribute('aria-selected', k === t); } if (t === 'te') facing = 'user'; keep(); }
 $('t-tr').onclick = () => setTab('tr'); $('t-te').onclick = () => setTab('te');
 $('start').onclick = start; $('stop').onclick = () => { stop(); $('rec').textContent = 'Salvesta 3 kordust'; };
 $('flip').onclick = async () => { facing = facing === 'user' ? 'environment' : 'user'; try { await openCam(); fresh(); } catch { stop(); say('Teist kaamerat ei saanud avada.'); } };
-$('go').onclick = sentence; $('find').oninput = vocab; $('word').oninput = () => keep();
-$('clear').onclick = () => { found = []; log = []; words(); history(); blank(); say(''); keep(); };
+$('go').onclick = sentence; $('find').oninput = () => { clearTimeout(vt); vt = setTimeout(vocab, 120); }; $('word').oninput = () => keep();
+$('clear').onclick = () => { found = []; live = []; log = []; hideFix(); W.postMessage({ t: 'reset' }); words(); history(); blank(); say(''); keep(); };
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(log[0]); $('copy').textContent = 'Kopeeritud'; } catch { $('copy').textContent = 'Ei õnnestunud'; } setTimeout(() => $('copy').textContent = 'Kopeeri', 1500); };
 
-const hot = self.claude?.hot;
-function keep() { hot?.snapshot?.(() => ({ tab, word: $('word').value, log, found: found.map(w => w), auto: $('auto').checked })); }
-$('auto').onchange = keep;
-function boot(d) {
-  d = d || {}; if (d.word) $('word').value = d.word; if (d.auto === false) $('auto').checked = false;
-  if (Array.isArray(d.log)) log = d.log; if (Array.isArray(d.found)) { found = d.found; found.done = true; }
-  setTab(d.tab === 'te' ? 'te' : 'tr'); facing = 'environment'; words(); history(); vocab(); if (log.length) out(log[0]); else blank();
-}
-if (hot?.ready) hot.ready(boot); else boot(hot?.data);
-
-const load = a => { T = a.filter(t => t.word && t.data).map(t => { try { return { id: t.id, word: String(t.word), frames: Core.decode(t.data) }; } catch { return null; } }).filter(t => t && t.frames.length > 1); retrain(); };
-const fromLocal = () => { try { load(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch { load([]); } $('store').textContent = 'Viiped on ainult selles telefonis. Salvesta need aeg-ajalt faili. Kaamerapilti ei salvestata, ainult käte liikumine.'; };
-(async () => {
-  const use = self.claude?.use;
-  if (!use) return fromLocal();
-  $('store').textContent = 'Laen viipeid';
-  try { db = await use('db'); } catch {}
-  if (!db) return fromLocal();
-  $('store').textContent = 'Viiped on salvestatud selle lehe juurde. Kaamerapilti ei salvestata, ainult käte liikumine.';
-  db.collection('signs').onSnapshot(s => load(s.docs.map(d => ({ id: d.id, ...d.data() }))), () => { $('store').textContent = 'Viipeid ei saanud laadida. Laadi leht uuesti.'; });
-})();
+// Pooleli töö säilib, kui iPhone äpi taustal sulgeb.
+const NOW = 'viipetolk-pooleli';
+function keep() { try { localStorage.setItem(NOW, JSON.stringify({ tab, word: $('word').value, log, auto: $('auto').checked, lefty: $('lefty').checked })); } catch {} }
+$('auto').onchange = $('lefty').onchange = keep;
+let d = {}; try { d = JSON.parse(localStorage.getItem(NOW) || '{}'); } catch {}
+$('word').value = d.word || ''; $('auto').checked = d.auto !== false; $('lefty').checked = !!d.lefty; if (Array.isArray(d.log)) log = d.log;
+setTab(d.tab === 'te' ? 'te' : 'tr'); facing = 'environment'; words(); history(); if (log.length) out(log[0]); else out('Laen viipeid', true);
+boxes();
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
