@@ -1,0 +1,1 @@
+{"name": "Viipetõlk", "short_name": "Viipetõlk", "lang": "et", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#00615c", "theme_color": "#00615c", "icons": [{"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}]}

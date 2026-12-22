@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="et"><head><meta charset="utf-8">
+<title>Viipetõlk</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-512.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Viipetõlk"><meta name="theme-color" content="#00615c">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04211f);--ink:light-dark(#052b29,#e9fffb);--soft:light-dark(#dff6f2,#0b3431);--mute:light-dark(#3d625f,#9fc9c3);--teal:light-dark(#007f78,#2fd3c6);--on:light-dark(#fff,#04211f);--sun:#ffd21f;--bad:light-dark(#b3261e,#ff9c92)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}.off{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow-x:clip}
+h1,h2,p{margin:0}button,input,.file{font:inherit;min-height:46px;border-radius:12px}
+button,.file{border:0;background:var(--soft);color:var(--ink);font-weight:600;padding:10px 16px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-align:center}
+.main{background:var(--teal);color:var(--on)}button:disabled{opacity:.5;cursor:default}
+:focus-visible,.file:focus-within{outline:3px solid var(--sun);outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}a{color:var(--teal)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr)}
+#stage{position:relative;background:#00615c;color:#fff;height:min(58vh,560px);min-height:350px;overflow:hidden}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#stage canvas.mirror{transform:scaleX(-1)}
+#intro{position:absolute;inset:0;padding:20px;display:flex;flex-direction:column;justify-content:flex-end;gap:12px}
+#intro svg{position:absolute;right:-20px;top:-10px;height:62%;max-width:80%}
+h1{font-size:clamp(34px,9vw,48px);line-height:1.05;font-weight:800;position:relative}
+#intro p{position:relative;max-width:32em}#intro .row{position:relative}
+#intro .main{background:var(--sun);color:#052b29}#intro .file{background:#004b47;color:#fff}
+#hud{position:absolute;inset:auto 12px 12px;display:flex;justify-content:space-between;align-items:end;gap:8px}
+#state{background:#00302dd9;padding:8px 12px;border-radius:12px;font-weight:600}
+#hud button{background:#00302dd9;color:#fff}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:130px;font-weight:800;color:var(--sun);pointer-events:none}
+.panel{padding:18px 16px 40px;display:grid;gap:18px;align-content:start}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--soft);border-radius:14px;padding:5px}
+.tabs button{background:none}.tabs [aria-selected=true]{background:var(--bg);box-shadow:0 1px 4px #0003}
+@media(min-width:900px){.app{grid-template-columns:minmax(0,1.35fr) minmax(360px,1fr)}#stage{height:100vh;position:sticky;top:0}.panel{padding:28px}}
+</style>
+<div class="app">
+<section id="stage" aria-label="Kaamera">
+ <canvas id="view" hidden></canvas>
+ <div id="intro">
+  <svg id="hand" viewBox="0 0 300 300" aria-hidden="true"></svg>
+  <h1>Viipetõlk</h1>
+  <p id="lead">Näita kaameraga viiplejat nii, et pea, õlad ja käed on pildis. Tuttavatest viibetest saab eestikeelne lause.</p>
+  <div class="row"><button class="main" id="start">Käivita kaamera</button>
+  <label class="file">Tõlgi video<input type="file" id="clip" accept="video/*"></label></div>
+ </div>
+ <div id="count" aria-live="assertive"></div>
+ <div id="hud" hidden><span id="state" role="status"></span><span class="row"><button id="flip">Pööra</button><button id="stop">Peata</button></span></div>
+</section>
+<main class="panel">
+ <div class="tabs" role="tablist"><button role="tab" id="t-tr" aria-selected="true">Tõlgi</button><button role="tab" id="t-te" aria-selected="false">Õpeta</button></div>
+ <p id="msg" role="alert" hidden></p>
+<style>
+#msg{background:var(--soft);padding:12px 14px;border-radius:12px;color:var(--bad);font-weight:600}
+#tr,#te{display:grid;gap:18px}#out{font-size:clamp(26px,6.5vw,36px);line-height:1.2;font-weight:800;min-height:2.4em;overflow-wrap:anywhere}
+#out.idle{color:var(--mute);font-weight:600;font-size:20px;line-height:1.4}
+#words{min-height:46px}#words button{background:var(--sun);color:#052b29}#words .low{background:none;box-shadow:inset 0 0 0 2px var(--sun);color:var(--ink)}
+#log{list-style:none;margin:0;padding:0}#log li{padding:10px 0;border-top:1px solid var(--soft)}.hint{color:var(--mute);font-size:15px}
+</style>
+ <section id="tr">
+  <p id="out" class="idle" aria-live="polite"></p>
+  <div><div class="row" id="words" aria-label="Äratuntud viiped"></div><p class="hint" id="whint" hidden>Vale viibe? Puuduta seda ja see eemaldatakse.</p></div>
+  <div class="row"><button class="main" id="go" disabled>Tee lause</button><button id="clear" disabled>Tühjenda</button><button id="copy" disabled>Kopeeri</button></div>
+  <label class="row"><input type="checkbox" id="auto" checked style="width:22px;min-height:22px;accent-color:var(--teal)"><span style="flex:1">Tee lause ise, kui käed alla lastakse</span></label>
+  <ul id="log"></ul>
+ </section>
+<style>
+#te h2{font-size:20px;font-weight:800;line-height:1.2}#te>div{display:grid;gap:10px}
+#te input[type=text],#te input[type=search]{min-height:46px;width:100%;border:2px solid var(--teal);background:var(--bg);color:var(--ink);padding:8px 12px}
+#sug button{min-height:44px;padding:8px 12px}#list{list-style:none;margin:0;padding:0}
+#list li{display:flex;align-items:center;gap:10px;border-top:1px solid var(--soft);padding:6px 0}#list b{display:block}#list div{flex:1;overflow-wrap:anywhere}
+#list .warn{color:var(--bad)}
+</style>
+ <section id="te" hidden>
+  <div><h2>Õpeta kaamera ees</h2>
+   <input type="text" id="word" placeholder="Sõna, näiteks aitäh" aria-label="Viipe tähendus" autocomplete="off" maxlength="60">
+   <div class="row" id="sug"></div>
+   <button class="main" id="rec">Salvesta 3 kordust</button>
+   <p class="hint">Tee viibe, lase käed alla, korda. Kolm eri inimese kordust annavad parema tulemuse kui kolm sama inimese oma.</p></div>
+  <div><h2>Õpeta sõnastiku videotest</h2>
+   <p>Videod leiad <a href="https://arhiiv.eki.ee/dict/viipekeel/" target="_blank" rel="noopener">EKI viipekeele sõnastikust</a>. Salvesta video seadmesse, pane failinimeks viipe tähendus (aitäh.webm) ja vali siin. Korraga võib valida mitu faili.</p>
+   <label class="file main">Vali videofailid<input type="file" id="files" accept="video/*,.webm,.mp4" multiple></label>
+   <p class="hint" id="fstate" role="status"></p></div>
+  <div><h2 id="vh">Õpetatud viiped</h2>
+   <input type="search" id="find" placeholder="Otsi õpetatud viibet" aria-label="Otsi õpetatud viibet" hidden>
+   <ul id="list"></ul><p class="hint" id="store"></p>
+   <div class="row"><button id="save">Salvesta viiped faili</button><label class="file">Ava viipefail<input type="file" id="open" accept=".json,application/json"></label></div></div>
+  <div><h2>Lausete tegemine</h2>
+   <p>Ilma serverita näitab äpp viipeid sõnadena järjest. Terviklausete jaoks sisesta oma serveri aadress ja kood (juhend on failis LOE-MIND.txt).</p>
+   <input type="text" id="srv" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://..." aria-label="Serveri aadress">
+   <input type="text" id="code" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Kood" aria-label="Serveri kood">
+   <button id="srvok">Salvesta ja proovi</button><p class="hint" id="srvs" role="status"></p></div>
+ </section>
+</main></div>
+<video id="cam" class="off" playsinline muted></video>
+<script src="core.js"></script>
+<script src="mp/holistic.js"></script>
+<script src="app.js"></script>
+</body></html>
