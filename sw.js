@@ -1,4 +1,4 @@
-const C = 'viipetolk-2';
+const C = 'viipetolk-3';
 const SHELL = ['./', 'core.js', 'app.js', 'tuvasti.js', 'viiped.json', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 const MODEL = ['holistic.js', 'holistic.binarypb', 'holistic_solution_packed_assets.data', 'holistic_solution_packed_assets_loader.js', 'holistic_solution_simd_wasm_bin.js', 'holistic_solution_simd_wasm_bin.wasm', 'pose_landmark_lite.tflite'].map(f => 'mp/' + f);
 addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll([...SHELL, ...MODEL])).then(() => skipWaiting())));

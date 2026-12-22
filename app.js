@@ -238,20 +238,23 @@ async function table(files, names) {
   return map;
 }
 const span = s => s < 90 ? 'umbes minut' : s < 5400 ? `umbes ${Math.round(s / 60)} min` : `umbes ${(s / 3600).toFixed(1).replace('.', ',')} tundi`;
-$('files').onchange = async e => {
-  const all = [...e.target.files]; e.target.value = '';
+$('files').onchange = e => { const all = [...e.target.files]; e.target.value = ''; learnFiles(all, ''); };
+// Ise filmitud video: sõna tuleb väljalt ja iga kordus (käed vahepeal all) on eraldi näide.
+$('mine').onclick = e => { if (!norm($('word').value)) { e.preventDefault(); say('Kirjuta enne, mida viibe tähendab.'); $('word').focus(); } };
+$('mine').onchange = e => { const all = [...e.target.files]; e.target.value = ''; learnFiles(all, norm($('word').value)); };
+async function learnFiles(all, given) {
   if (!all.length || busy) return;
   if (running) stop();
   const isTab = f => /\.(csv|txt|tsv)$/i.test(f.name), vids = all.filter(f => !isTab(f));
   if (!vids.length) return say('Vali koos tabeliga ka videofailid.');
   busy = true; halt = false; say('');
-  const have = new Set(T.map(t => t.src).filter(Boolean)), key = f => stem(f.name) + '|' + f.size;
+  const have = new Set(T.map(t => t.src).filter(Boolean)), key = f => (given ? given + '|' : '') + stem(f.name) + '|' + f.size;
   const names = new Set(vids.map(f => stem(f.name).toLowerCase())), map = await table(all.filter(isTab), names);
   const todo = vids.filter(f => !have.has(key(f))), skipped = vids.length - todo.length, bad = [];
-  const label = f => map.get(stem(f.name).toLowerCase()) || wordOf(f.name);
-  const nums = todo.filter(f => !map.has(stem(f.name).toLowerCase()) && /^\d*$/.test(label(f)));
-  $('filesl').hidden = true; $('fstop').hidden = $('fbar').hidden = false; $('fbad').hidden = true; $('fbar').value = 0;
-  let ok = 0, done = 0, lock = null, fatal = ''; const t0 = performance.now();
+  const label = f => given || map.get(stem(f.name).toLowerCase()) || wordOf(f.name);
+  const nums = given ? [] : todo.filter(f => !map.has(stem(f.name).toLowerCase()) && (/^\d*$/.test(label(f)) || /^(img|vid|mov|pxl|dsc|video|trim|copy|fullsizerender|[0-9a-f]{8}-)[\s_.-]*[\da-f_\s.-]*$/i.test(stem(f.name))));
+  $('fstate').scrollIntoView({ block: 'center' }); $('filesl').hidden = true; $('fstop').hidden = $('fbar').hidden = false; $('fbad').hidden = true; $('fbar').value = 0;
+  let ok = 0, reps = 0, done = 0, lock = null, fatal = ''; const t0 = performance.now();
   try { lock = await navigator.wakeLock?.request('screen'); } catch {}
   $('fstate').textContent = 'Laen käte jälgimise mudelit';
   try { await model(); } catch { fatal = 'Käte jälgimise mudel ei käivitunud. Laadi leht uuesti ja proovi veel.'; }
@@ -263,9 +266,9 @@ $('files').onchange = async e => {
       if (!word || nums.includes(f)) throw Error('name');
       const segs = [], s = Core.segmenter(x => segs.push(x)); let seenBody = false;
       await scan(f, x => { seenBody ||= Core.up(x); s.push(x); }, false); s.flush();
-      const best = segs.filter(Core.clear).sort((a, b) => b.length - a.length)[0];
-      if (!best) throw Error('hands');
-      await put([{ id: uid(), word, data: Core.encode(best), at: Date.now(), src: key(f) }]); ok++;
+      const good = segs.filter(Core.clear).sort((a, b) => b.length - a.length), use = given ? good.filter(x => x.length > good[0].length * .5).slice(0, 10) : good.slice(0, 1);
+      if (!use.length) throw Error('hands');
+      await put(use.map(x => ({ id: uid(), word, data: Core.encode(given && $('lefty').checked ? x.map(Core.flip) : x), at: Date.now(), src: key(f) }))); ok++; reps += use.length;
     } catch (x) {
       if (x?.name === 'QuotaExceededError') { fatal = FULL; break; }
       bad.push(`${f.name} (${x.message === 'name' ? 'sõna puudub' : x.message === 'hands' ? 'käsi ei leidnud' : 'ei avane'})`);
@@ -276,9 +279,10 @@ $('files').onchange = async e => {
   lock?.release?.().catch(() => {});
   busy = false; $('lead').textContent = LEAD; $('filesl').hidden = false; $('fstop').hidden = $('fbar').hidden = true;
   vocab(); if (fatal) say(fatal);
-  $('fstate').textContent = `Õppisin ${ok} videot ${vids.length}-st.` + (skipped ? ` ${skipped} olid juba varem õpitud.` : '') + (halt ? ' Peatatud. Jätkamiseks vali samad failid uuesti.' : '');
+  $('fstate').textContent = (given && ok ? `„${given}“ on õpitud, videost sain ${reps} ${reps === 1 ? 'näite' : 'näidet'}.` : `Õppisin ${ok} videot ${vids.length}-st.`) + (skipped ? ` ${skipped} olid juba varem õpitud.` : '') + (halt ? ' Peatatud. Jätkamiseks vali samad failid uuesti.' : '');
   if (bad.length) { $('fbad').hidden = false; $('fbad').firstElementChild.textContent = `${bad.length} videost ei saanud viibet`; $('fbad').lastElementChild.textContent = bad.join(', '); }
-};
+  $('fstate').scrollIntoView({ block: 'center' });
+}
 $('fstop').onclick = () => { halt = true; $('fstate').textContent = 'Lõpetan pooleli oleva video'; };
 
 // --- õpetamine kaamera ees

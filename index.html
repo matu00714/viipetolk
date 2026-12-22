@@ -77,10 +77,11 @@ h1{font-size:clamp(34px,9vw,48px);line-height:1.05;font-weight:800;position:rela
 #list .warn{color:var(--bad)}progress{width:100%;height:14px;accent-color:var(--teal)}#checked:empty,#more:empty{display:none}details p{overflow-wrap:anywhere}
 </style>
  <section id="te" hidden>
-  <div><h2>Õpeta kaamera ees</h2>
+  <div><h2>Õpeta üks viibe</h2>
    <input type="text" id="word" placeholder="Sõna, näiteks aitäh" aria-label="Viipe tähendus" autocomplete="off" maxlength="60">
    <div class="row" id="sug"></div>
    <button class="main" id="rec">Salvesta 3 kordust</button>
+   <label class="file">Vali filmitud video<input type="file" id="mine" accept="video/*" multiple></label>
    <p class="hint">Tee viibe, lase käed alla, korda. Kolm eri inimese kordust annavad parema tulemuse kui kolm sama inimese oma.</p></div>
   <div><h2>Õpeta sõnastiku videotest</h2>
    <p>Vali korraga nii palju videoid, kui tahad. Failinimi on viipe tähendus (aitäh.webm). Kui nimed on numbrid, lisa samasse valikusse tabel (.csv), kus igal real on failinimi ja sõna.</p>
